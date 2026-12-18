@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
+
+# Environment variables
+.env
+
+# Generated artifacts
+artifacts/specifications/*.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
