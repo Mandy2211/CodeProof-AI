@@ -14,6 +14,7 @@ venv/
 
 # Generated artifacts
 artifacts/specifications/*.json
+artifacts/implementations/*.json
 
 # OS / Editor
 .DS_Store
