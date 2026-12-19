@@ -6,8 +6,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from litellm.exceptions import RateLimitError
 from pydantic import ValidationError
 
+from backend.config import (
+    DEFAULT_GEMINI_MODEL,
+    get_configured_providers,
+    get_fallback_models,
+    get_provider_models,
+    get_spec_model,
+    normalize_model_name,
+)
 from backend.llm.client import LLMClient
 from backend.requirements.extractor import RequirementExtractor
 from backend.requirements.prompts import SYSTEM_PROMPT, build_extraction_prompt
@@ -170,6 +179,102 @@ class TestLLMClient:
             with pytest.raises(ValueError, match="Failed to obtain valid JSON"):
                 client.generate_json("sys", "user")
 
+    def test_generate_json_strips_think_tags(self):
+        client = LLMClient(model="openrouter/recursive/flint-v1.1:free")
+        raw = '<think>Maybe {"noise": true} here</think>\n{"title": "Clean"}'
+        with patch("backend.llm.client.completion", return_value=self._mock_response(raw)):
+            assert client.generate_json("sys", "user") == {"title": "Clean"}
+
+    def test_generate_retries_transient_rate_limit_and_falls_back(self):
+        client = LLMClient(
+            model="groq/openai/gpt-oss-120b",
+            fallback_models=["openrouter/recursive/flint-v1.1:free", "gemini/gemini-3.5-flash-lite"],
+            retry_delay=0.0,
+            max_api_retries=1,
+            max_retries=0,
+        )
+        rate_err = RateLimitError(
+            message="429 rate limit exceeded",
+            llm_provider="groq",
+            model="groq/openai/gpt-oss-120b",
+        )
+        side_effects = [
+            rate_err,
+            rate_err,
+            self._mock_response('{"from_fallback": true}'),
+        ]
+        with patch("backend.llm.client.completion", side_effect=side_effects) as mock_comp:
+            result = client.generate_json("sys", "user")
+            assert result == {"from_fallback": True}
+            assert client.last_model_used == "openrouter/recursive/flint-v1.1:free"
+            assert mock_comp.call_count == 3
+
+
+class TestMultiProviderConfig:
+    def test_normalize_model_name_handles_free_tier_conventions(self):
+        assert normalize_model_name("groq/openai/gpt-oss-120b") == "groq/openai/gpt-oss-120b"
+        assert (
+            normalize_model_name("recursive/flint-v1.1:free")
+            == "openrouter/recursive/flint-v1.1:free"
+        )
+        assert (
+            normalize_model_name("recursive/flint-v1.1:free", provider_hint="openrouter")
+            == "openrouter/recursive/flint-v1.1:free"
+        )
+        assert (
+            normalize_model_name("gemini-3.5-flash-lite", provider_hint="gemini")
+            == "gemini/gemini-3.5-flash-lite"
+        )
+
+    def test_provider_models_and_fallbacks_from_env(self, monkeypatch):
+        for var in (
+            "GROQ_API_KEY",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "SPEC_MODEL",
+            "GROQ_MODEL",
+            "GEMINI_MODEL",
+            "OPENROUTER_MODEL",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
+        monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+        monkeypatch.setenv("GEMINI_API_KEY", "AQ.test")
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+        monkeypatch.setenv("SPEC_MODEL", "groq/openai/gpt-oss-120b")
+        monkeypatch.setenv("GROQ_MODEL", "groq/openai/gpt-oss-120b")
+        monkeypatch.setenv("OPENROUTER_MODEL", "recursive/flint-v1.1:free")
+
+        assert get_configured_providers() == ["groq", "gemini", "openrouter"]
+        models = get_provider_models()
+        assert models == {
+            "groq": "groq/openai/gpt-oss-120b",
+            "openrouter": "openrouter/recursive/flint-v1.1:free",
+            "gemini": DEFAULT_GEMINI_MODEL,
+        }
+        assert get_spec_model() == "groq/openai/gpt-oss-120b"
+        assert get_fallback_models("groq/openai/gpt-oss-120b") == [
+            "openrouter/recursive/flint-v1.1:free",
+            DEFAULT_GEMINI_MODEL,
+        ]
+
+    def test_get_spec_model_raises_when_nothing_configured(self, monkeypatch):
+        for var in (
+            "GROQ_API_KEY",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "SPEC_MODEL",
+            "GROQ_MODEL",
+            "GEMINI_MODEL",
+            "OPENROUTER_MODEL",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
+        with pytest.raises(ValueError, match="SPEC_MODEL is missing"):
+            get_spec_model()
+
 
 class TestPromptsAndExtractor:
     def test_build_extraction_prompt_embeds_schema_and_requirement(self):
@@ -233,6 +338,21 @@ class TestPromptsAndExtractor:
         assert spec.task_type == category
         assert spec.entry_point == entry_point
         assert spec.original_requirement == requirement
+
+    def test_extractor_retries_on_schema_validation_error(self):
+        invalid_payload = {"title": "Incomplete"}
+        valid_payload = _make_valid_spec_dict()
+        mock_client = MagicMock(spec=LLMClient)
+        mock_client.model = "groq/openai/gpt-oss-120b"
+        mock_client.last_model_used = "groq/openai/gpt-oss-120b"
+        mock_client.generate_json.side_effect = [invalid_payload, valid_payload]
+
+        extractor = RequirementExtractor(client=mock_client, max_schema_retries=1)
+        spec = extractor.extract("Find top 3 paid employees.")
+
+        assert spec.entry_point == "top_paid_employees"
+        assert extractor.last_model_used == "groq/openai/gpt-oss-120b"
+        assert mock_client.generate_json.call_count == 2
 
 
 class TestSpecificationValidator:
