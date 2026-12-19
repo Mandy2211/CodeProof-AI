@@ -122,6 +122,7 @@ class LLMClient:
                     model=model,
                     temperature=self.temperature,
                     timeout=self.timeout,
+                    num_retries=0,
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},

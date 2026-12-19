@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -283,6 +284,35 @@ class TestMultiLLMGenerator:
         assert generator.clients["openrouter"].model == "openrouter/recursive/flint-v1.1:free"
         assert generator.clients["gemini"].model == "gemini/gemini-3.5-flash-lite"
         assert all(client.fallback_models == [] for client in generator.clients.values())
+
+    def test_batch_timeout_isolates_stalled_provider_thread(self):
+        spec = _sample_spec()
+
+        def _slow_call(*_args, **_kwargs):
+            time.sleep(0.5)
+            return "def remove_duplicates(arr):\n    return arr"
+
+        slow_client = MagicMock(spec=LLMClient)
+        slow_client.model = "openrouter/recursive/flint-v1.1:free"
+        slow_client.generate.side_effect = _slow_call
+
+        fast_client = self._mock_client(
+            "groq/openai/gpt-oss-120b",
+            "def remove_duplicates(arr):\n    return list(dict.fromkeys(arr))",
+        )
+
+        generator = MultiLLMGenerator(
+            clients={"groq": fast_client, "openrouter": slow_client},
+            parallel=True,
+            batch_timeout=0.1,
+        )
+        batch = generator.generate(spec)
+
+        assert batch.successful_count == 1
+        assert batch.failed_count == 1
+        assert batch.candidates[0].status == "generated"
+        assert batch.candidates[1].status == "failed"
+        assert "Timed out after" in (batch.candidates[1].error or "")
 
 
 class TestModule2ArtifactPersistence:

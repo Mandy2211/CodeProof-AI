@@ -162,8 +162,8 @@ def main() -> None:
         model=args.model,
         use_fallbacks=not args.no_fallback,
     )
-    print(json.dumps(spec_result, indent=2))
-    print(f"\nSpecification saved: {spec_file}")
+    print(json.dumps(spec_result, indent=2), flush=True)
+    print(f"\nSpecification saved: {spec_file}", flush=True)
 
     if args.generate:
         spec = SoftwareSpecification.model_validate(spec_result["specification"])
@@ -171,8 +171,8 @@ def main() -> None:
             spec,
             parallel=not args.no_parallel,
         )
-        print(json.dumps(batch_result, indent=2))
-        print(f"\nImplementations saved: {impl_file}")
+        print(json.dumps(batch_result, indent=2), flush=True)
+        print(f"\nImplementations saved: {impl_file}", flush=True)
 
 
 if __name__ == "__main__":

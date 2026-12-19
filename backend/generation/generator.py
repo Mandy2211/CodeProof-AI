@@ -1,6 +1,6 @@
 """Multi-LLM independent candidate implementation generator."""
 
-from concurrent.futures import ThreadPoolExecutor
+import threading
 import time
 
 from backend.config import get_provider_models, normalize_model_name
@@ -32,9 +32,13 @@ class MultiLLMGenerator:
         parallel: bool = True,
         max_repair_retries: int = 1,
         temperature: float = 0.2,
+        timeout: float = 25.0,
+        max_api_retries: int = 1,
+        batch_timeout: float = 45.0,
     ):
         self.parallel = parallel
         self.max_repair_retries = max_repair_retries
+        self.batch_timeout = batch_timeout
         self.validator = SpecificationValidator()
 
         if clients is not None:
@@ -72,6 +76,8 @@ class MultiLLMGenerator:
                     model=model_id,
                     temperature=temperature,
                     fallback_models=[],
+                    timeout=timeout,
+                    max_api_retries=max_api_retries,
                 )
                 for provider, model_id in resolved_models.items()
             }
@@ -177,12 +183,46 @@ class MultiLLMGenerator:
         ]
 
         if self.parallel and len(items) > 1:
-            with ThreadPoolExecutor(max_workers=len(items)) as executor:
-                futures = [
-                    executor.submit(self._generate_single, cid, provider, client, spec)
-                    for cid, provider, client in items
-                ]
-                candidates = [future.result() for future in futures]
+            results: list[CandidateImplementation | None] = [None] * len(items)
+            threads: list[threading.Thread] = []
+
+            for idx, (cid, provider, client) in enumerate(items):
+                def _worker(
+                    slot: int = idx,
+                    c_id: str = cid,
+                    prov: str = provider,
+                    cli: LLMClient = client,
+                ) -> None:
+                    results[slot] = self._generate_single(c_id, prov, cli, spec)
+
+                thread = threading.Thread(target=_worker, daemon=True)
+                thread.start()
+                threads.append(thread)
+
+            deadline = time.monotonic() + self.batch_timeout
+            for thread in threads:
+                remaining = max(0.0, deadline - time.monotonic())
+                thread.join(timeout=remaining)
+
+            candidates = []
+            for idx, (cid, provider, client) in enumerate(items):
+                res = results[idx]
+                if res is not None:
+                    candidates.append(res)
+                else:
+                    candidates.append(
+                        CandidateImplementation(
+                            candidate_id=cid,
+                            provider=provider,
+                            model=client.model,
+                            status="failed",
+                            generation_time_ms=int(self.batch_timeout * 1000),
+                            error=(
+                                f"Timed out after {self.batch_timeout:.1f}s "
+                                "waiting for provider response"
+                            ),
+                        )
+                    )
         else:
             candidates = [
                 self._generate_single(cid, provider, client, spec)
