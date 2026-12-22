@@ -65,7 +65,7 @@ Requirement text ──► [M1] SoftwareSpecification ── spec hash = sha256(
 | 12 | FastAPI integration (first version) | `backend/api`, `run_server.py` | `python run_server.py` | `test_api.py` (6) |
 | 13 | React dashboard (first version) | `frontend/` | `npm run build` | screenshot-checked, no automated UI tests yet |
 
-**Git state:** Modules 1–5 are committed (`38c77e0`). Everything from Module 6 onward is **not committed yet**.
+**Git state:** Modules 1–13 are committed on `master` (Modules 1–5 in `38c77e0`, 6–9 in `c2025f8`, 10–13 in `295f6ed`).
 
 ### Module 10: Security verification
 - **Threat model:** generated once per specification (LLM, or a deterministic fallback with `--no-llm` or when the LLM fails).
@@ -248,7 +248,7 @@ codeproof/
 
 ## 7. Next implementation steps
 
-1. **Commit Modules 6–13** once reviewed.
+1. **Push `master`** once reviewed (Modules 1–13 are committed locally).
 2. **Run one real-LLM evaluation** from a requirement with security relevance (for example the authorization example from the guide). This checks the threat-model and security-test prompts against real providers.
 3. **Wire M9 into M8's `performance_verified` check:** no regression against the parent on shared workloads.
 4. **Stream engine progress** into job logs; persist cancellation inside long stages.
