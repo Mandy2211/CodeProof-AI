@@ -22,6 +22,11 @@ artifacts/adversarial_reports/*.json
 artifacts/quality_reports/*.json
 artifacts/simplification_reports/*.json
 artifacts/performance_reports/*.json
+artifacts/security_reports/*.json
+artifacts/ranking_reports/*.json
+artifacts/final_reports/*.json
+artifacts/evaluations/
+artifacts/jobs/
 
 # OS / Editor
 .DS_Store

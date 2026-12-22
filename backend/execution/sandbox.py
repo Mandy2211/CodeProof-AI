@@ -69,6 +69,16 @@ class DockerSandbox:
             timeout=20,
         )
         if image.returncode != 0:
+            # Docker Desktop occasionally fails `image inspect <tag>` for an image that
+            # `docker run` resolves fine; the list lookup uses a different code path.
+            listed = subprocess.run(
+                [self.docker_binary, "images", "-q", self.image],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            if listed.returncode == 0 and listed.stdout.strip():
+                return
             raise SandboxUnavailableError(
                 f"Sandbox image '{self.image}' not found. Build it with:\n"
                 f"  docker build -t {self.image} ./sandbox"

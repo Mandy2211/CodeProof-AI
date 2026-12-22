@@ -2,126 +2,187 @@
 
 _Last updated: 2026-12-22_
 
-CodeProof AI is a pipeline that checks code written by LLMs. It turns a plain-language requirement into a structured specification and asks several LLMs to implement it independently. It then builds a reference oracle and a test suite and runs every candidate in an isolated Docker sandbox. Finally it tests each candidate adversarially, analyses structure and quality, simplifies the code under verification, and profiles runtime and memory.
+CodeProof AI checks code written by LLMs. It turns a plain-language requirement into a structured specification and asks several LLMs to implement it independently. It then builds a reference oracle and a test suite, runs every candidate in an isolated Docker sandbox, and tests the candidates adversarially. It also analyses their structure, simplifies them under verification, profiles runtime and memory, and verifies security. Finally it recommends an implementation, but only when the evidence supports one.
 
-**Test status:** 192 passed, 1 skipped (`pytest -q`, with Docker running and the `codeproof-sandbox:1.0` image built). The skipped test needs SIGALRM, which does not exist on Windows.
+A FastAPI server runs the whole pipeline as background jobs and serves a React dashboard.
+
+**Test status:** 240 passed, 1 skipped (`pytest -q`, with Docker running and the `codeproof-sandbox:1.0` image built). The skipped test needs SIGALRM, which does not exist on Windows.
+
+**Progress:** Modules 1–11 are complete. Module 12 (FastAPI) and Module 13 (dashboard) have a working first version. Module 14 is pending.
 
 ---
 
 ## 1. Current architecture
 
 ```
-Requirement text
-   │
+Requirement text ──► [M1] SoftwareSpecification ── spec hash = sha256(spec JSON) links every artifact
    ▼
-[M1] Requirement extraction ──► SoftwareSpecification  (artifacts/specifications)
-   │                                 │  spec hash = sha256(spec.model_dump_json())
-   ▼                                 │  links every later artifact to this spec
-[M2] Multi-LLM generation ──► ImplementationBatch  (artifacts/implementations)
-   │
-[M3] Oracle: reference implementation + behavioural properties + LLM review
-   │                                         ──► OracleBundle (artifacts/oracles)
-[M4] Test suite: LLM plan + Hypothesis + boundary cases, domain-validated
-   │                                         ──► TestSuite (artifacts/test_suites)
+[M2] Multi-LLM generation ──► ImplementationBatch
+[M3] Oracle: reference + executable properties + LLM review ──► OracleBundle
+[M4] Test suite: LLM plan + Hypothesis + boundaries ──► TestSuite
    ▼
-[M5] Docker sandbox execution (candidates + reference, properties)
-   │                                         ──► ExecutionReport (artifacts/executions)
-   ├──► [M6] Differential & adaptive adversarial testing ──► AdversarialReport
-   ├──► [M7] AST / complexity / lint / redundancy analysis ──► QualityEvaluation
-   │
+[M5] Docker sandbox execution ──► ExecutionReport
+   ├─► [M6] Differential & adaptive adversarial testing ──► AdversarialReport
+   ├─► [M7] AST / complexity / lint / redundancy ──► QualityEvaluation
    ▼
-[M8] Verification-guided simplification (uses M5, M6, M7) ──► SimplificationEvaluation
-   │
+[M8] Verification-guided simplification ──► SimplificationEvaluation (accepted rewrites)
    ▼
-[M9] Runtime & memory profiling (originals, accepted rewrites, reference)
-                                             ──► PerformanceEvaluation
-   │
+[M9] Runtime & memory profiling (originals + accepted rewrites + reference) ──► PerformanceEvaluation
+[M10] Security: threat model, Bandit/AST/dependency scans, validated dynamic tests,
+      regression versus original ──► SecurityEvaluation
    ▼
-[M10] Security analysis (pending)  ──►  [M11] Final ranking (pending)
+[M11] Gates (correctness → security → evidence) → Pareto frontier → preference score
+      → deterministic recommendation + reproducible evidence ──► RankingReport, FinalReport
+   ▼
+[M12] FastAPI (background jobs, re-ranking)  ──►  [M13] React dashboard
 ```
 
+`backend/pipeline.py` chains M1–M11. Any stage can start from a saved artifact instead of calling an LLM, and every stage saves its own artifact.
+
 **Principles that apply across the pipeline**
-- Every artifact is a Pydantic v2 model saved as JSON under `artifacts/<kind>/<uuid>.json`. Each module checks the spec hash before it uses an artifact from an earlier module.
-- All untrusted code (candidates, reference, properties, rewrites) runs only inside the sandbox, never on the host.
-- LLM access goes through `backend/llm/client.py` (LiteLLM), with fallback models drawn from `backend/config.py`.
-- Each module has a `demo_*.py` command-line script. Modules take their inputs from saved artifacts (`backend/pipeline_io.py`).
+- Every artifact is a Pydantic v2 model saved as JSON. Each module checks the spec hash before it uses an artifact from an earlier module.
+- Untrusted code runs only in the sandbox. Scanners read it from a temp directory, with API keys removed from their environment.
+- Evidence comes before verdicts. LLMs propose (threat models, tests, rewrites); only reproducible checks confirm.
+- LLM access goes through `backend/llm/client.py` (LiteLLM) with fallback models.
 
 ---
 
 ## 2. Completed modules
 
-| # | Module | Package | Demo | Tests |
-|---|--------|---------|------|-------|
-| 1 | Dynamic Requirement Intelligence (spec extraction) | `backend/requirements` | `demo.py` | `test_requirements.py` (28) |
-| 2 | Multi-LLM independent candidate generation | `backend/generation` | `demo.py --spec-file` | `test_generation.py` (14) |
-| 3 | Oracle (reference + properties + reviewer) | `backend/oracle` | `demo_oracle.py` | `test_oracle.py` (18) |
-| 4 | Dynamic test suite (LLM plan, Hypothesis, boundaries) | `backend/testing` | `demo_tests.py` | `test_testing.py` (18) |
-| 5 | Isolated Docker execution engine | `backend/execution`, `sandbox/` | `demo_execution.py`, `demo_pipeline.py` | `test_execution.py` (29) |
-| 6 | Differential & adaptive adversarial testing | `backend/adversarial` | `demo_adversarial.py` | `test_adversarial.py` (24) |
-| 7 | AST & structural complexity analysis | `backend/quality` | `demo_quality.py`, `demo_evaluation.py` (M6+M7) | `test_quality.py` (19) |
-| 8 | Verification-guided code simplification | `backend/simplification` | `demo_simplification.py` | `test_simplification.py` (21) |
-| 9 | Runtime & memory performance analysis | `backend/performance` | `demo_performance.py` | `test_performance.py` (16) |
+| # | Module | Package | CLI | Tests |
+|---|--------|---------|-----|-------|
+| 1 | Requirement extraction | `backend/requirements` | `demo.py` | `test_requirements.py` |
+| 2 | Multi-LLM generation | `backend/generation` | `demo.py --spec-file` | `test_generation.py` |
+| 3 | Oracle | `backend/oracle` | `demo_oracle.py` | `test_oracle.py` |
+| 4 | Dynamic test suite | `backend/testing` | `demo_tests.py` | `test_testing.py` |
+| 5 | Docker execution engine | `backend/execution`, `sandbox/` | `demo_execution.py`, `demo_pipeline.py` | `test_execution.py` |
+| 6 | Adversarial testing | `backend/adversarial` | `demo_adversarial.py` | `test_adversarial.py` |
+| 7 | Structural analysis | `backend/quality` | `demo_quality.py`, `demo_evaluation.py` | `test_quality.py` |
+| 8 | Verified simplification | `backend/simplification` | `demo_simplification.py` | `test_simplification.py` |
+| 9 | Performance & memory | `backend/performance` | `demo_performance.py` | `test_performance.py` |
+| 10 | Security verification | `backend/security` | `demo_security.py` | `test_security.py` (17) |
+| 11 | Ranking & evidence | `backend/ranking`, `backend/evidence`, `backend/pipeline.py` | `demo_full.py` | `test_ranking.py` (19), `test_evidence.py` (6) |
+| 12 | FastAPI integration (first version) | `backend/api`, `run_server.py` | `python run_server.py` | `test_api.py` (6) |
+| 13 | React dashboard (first version) | `frontend/` | `npm run build` | screenshot-checked, no automated UI tests yet |
 
-Test counts are test functions per file. Tests marked `docker` need the sandbox image.
+**Git state:** Modules 1–5 are committed (`38c77e0`). Everything from Module 6 onward is **not committed yet**.
 
-**Git state:** Modules 1–5 are committed (`38c77e0`). Modules 6–9 and the Module 8/9 changes to `sandbox/worker.py`, `backend/schemas/execution.py` and `backend/execution/runner.py` are **not committed yet**.
+### Module 10: Security verification
+- **Threat model:** generated once per specification (LLM, or a deterministic fallback with `--no-llm` or when the LLM fails).
+  - A property counts as `explicit` only when the specification text it cites really appears in the spec; otherwise it is downgraded to `inferred`.
+  - Module 3 oracle properties with category `security` are reused as executable checks.
+- **Static analysis:** all findings are *suspected* only.
+  - Bandit (mandatory, run with `--ignore-nosec`).
+  - AST rules: dangerous operations, plus comparing secret-like values with `==` instead of a constant-time function (CWE-208).
+  - Semgrep: optional, local rules in `security_rules/` only.
+  - pip-audit: optional. Audits only the candidate's own allowed third-party imports, pinned to locally established versions. Imports outside the allowed list are flagged.
+- **Dynamic tests:** the LLM proposes inputs and expected outcomes (a value, or "must raise"). Each expectation is then validated:
 
-### Module summaries
-- **M5 Execution:** one container per run, with `--network none`, a read-only root, `--cap-drop ALL`, `no-new-privileges`, non-root user 10001, memory/CPU/pids limits, a tmpfs, and `--pull never`. The worker enforces a SIGALRM timeout inside the container and the host enforces a hard timeout. Exit code 137 is reported as `resource_limit`. The modes are `execute`, `property` and `profile` (profile was added for M9).
-- **M6 Adversarial:** differential testing against the reference. It mutates inputs to fuzz, has an LLM generate targeted inputs, shrinks failing inputs greedily, and re-runs them to confirm they reproduce. Each failure gets one of three confidence levels:
-  - `confirmed`: a verified example, or a reviewed property that the reference passes
-  - `suspected`: disagrees with the reference on a valid input
-  - `inconclusive`: anything else
+  | Expectation status | How it is established |
+  |---|---|
+  | `independently_validated` | Matches a user-provided example |
+  | `corroborated` | The reference agrees |
+  | `unresolved` | Neither; never executed as a gate |
 
-  The comparison policies are `exact`, `unordered` and `numeric_tolerance` (picked automatically for float return types).
-- **M7 Quality:** AST metrics, Radon complexity and SLOC (docstrings excluded), Ruff lint via `python -m ruff`, and custom redundancy rules RED001–RED005. Verbosity is measured only against peers that M6 found reliable.
-- **M8 Simplification:**
-  - Starts from opportunities in M7's findings and proposes two kinds of rewrite: conservative AST transforms and one LLM rewrite per candidate.
-  - Each rewrite goes through four gates in order:
-    1. static validation (signature, imports, disallowed operations)
-    2. structural improvement (SLOC and max CC must not get worse)
-    3. a dynamic regression suite: user examples, counterexamples, baseline records, adaptive inputs, and **10 holdout inputs never shown to the LLM**; output, `input_mutated` and the final input state must all match
-    4. property re-checks
-  - The outcome is `provisionally_accepted`, `rejected` or `inconclusive`. Performance and security checks stay `None` until M9 and M10 are wired in.
-- **M9 Performance:**
-  - Scales one dimension (list > string > integer) over workload families: list resampled/distinct/sorted, string random/repeated, integer value.
-  - Profiles inside the sandbox: warm-up runs, timed repetitions with GC disabled, then a separate tracemalloc run for peak memory.
-  - Fits growth models O(1)…O(n³) with NumPy and constrained least squares, chosen by leave-one-out error in log space.
-  - Compares speedup between rewrites and their parents, and checks outputs against the reference.
-  - Treats implementations that disagree with the reference, or have M6 failures, as ineligible to be named "fastest".
+  A violation is `confirmed` only for an explicit property with a validated expectation. A violation of an inferred property is only `suspected`. Errors and timeouts are inconclusive.
+- **Decision:**
+  1. `failed` if there is any confirmed violation.
+  2. Otherwise `review_required` if there is a suspected high or critical finding.
+  3. Otherwise `inconclusive` if a mandatory scanner is missing or an explicit property is unverified.
+  4. Otherwise `passed_scoped_checks`.
+- **Regression:** a rewrite and its original are run on identical security tests. Newly failing test IDs are the primary signal; new static-finding signatures are a preliminary one.
+- **Dismissals:** an explicit human review can dismiss suspected findings (`--dismiss RULE=reason`). Confirmed findings cannot be dismissed.
+
+### Module 11: Ranking & evidence
+- **Aggregator:** builds one `CandidateMetrics` per original and rewrite.
+  - An accepted rewrite inherits its parent's Module 6 evidence, including confirmed failures, because Module 8 showed the two are equivalent.
+  - Runtime and memory come from one shared representative workload (the largest size of the first workload family).
+  - Rejected rewrites are listed, with their reasons.
+- **Gates**, applied in order:
+
+  | Gate | Outcome | Trigger |
+  |---|---|---|
+  | Correctness | `rejected` | Confirmed functional failures, or a rewrite rejected by Module 8 |
+  | Correctness | `review_required` | Disagrees with the reference on valid inputs, or output mismatches during profiling |
+  | Security | `rejected` | Security `failed` |
+  | Security | `review_required` | Security `review_required` |
+  | Security | `insufficient_evidence` | Security `inconclusive` or missing |
+  | Evidence | `insufficient_evidence` | Fewer than N verified tests (default 10, configurable), incomplete workloads, or missing metrics |
+
+- **Pareto:** noise-aware. Runtime differences within max(5%, 0.01 ms) and memory differences within max(5%, 1 KB) are ties. Cost is O(N²M).
+- **Scoring:**
+  - Min-max normalization over the eligible set only. If the spread is all noise, every candidate gets 1.0, so there is no division by zero.
+  - Weighted score with default weights runtime 35%, memory 20%, SLOC 25%, complexity 20%. Correctness and security are gates, never score dimensions.
+  - Pareto-optimal candidates come first, then score, then a stable tie-break.
+  - If no candidate passes the gates, no recommendation is made.
+- **Recommendation:** generated deterministically, with no LLM. It lists the reasons, the trade-offs (including shorter candidates that were excluded), and improvements over the original.
+- **Evidence:**
+  - Records concrete failures: functional (Module 6 confirmed and suspected), security (dynamic), and regression (Module 8).
+  - Each record includes the input, the minimized input, expected and actual output, where the expectation came from, and whether it was reproduced.
+  - No "performance failures" are recorded without a stated budget.
+  - Research metrics (Section 32 of the guide) are computed for each evaluation.
+- **Reproducibility:** `artifacts/evaluations/<uuid>/` contains the candidate sources, oracle, tests, all reports, counterexamples, `final_report.json`, and a `manifest.json` of sha256 hashes. Environment capture records the sandbox image id, the Python version inside the sandbox, limits, tool versions and models.
+
+### Module 12: FastAPI (`backend/api`)
+- **Binding:** `run_server.py` binds to **127.0.0.1:8000** and switches to the project root, because artifact paths are relative.
+- **Jobs:** one job runs at a time (the sandbox is the bottleneck). Jobs report progress, keep bounded logs, support cooperative cancellation between stages, and are persisted to `artifacts/jobs/`.
+- **Endpoints:**
+
+  | Method | Path | Purpose |
+  |---|---|---|
+  | GET | `/api/health` | Sandbox, LLM providers, Bandit |
+  | GET | `/api/config` | Default weights and presets |
+  | GET | `/api/artifacts` | Saved artifacts with spec hashes, for compatible selection |
+  | POST | `/api/evaluations` | Start a job |
+  | GET | `/api/jobs`, `/api/jobs/{id}` | List jobs, job detail |
+  | POST | `/api/jobs/{id}/cancel` | Cancel a job |
+  | GET | `/api/evaluations`, `/api/evaluations/{id}` | List evaluations, one evaluation |
+  | GET | `/api/evaluations/{id}/reports/{name}` | One module report |
+  | POST | `/api/evaluations/{id}/rerank` | Deterministic re-rank from saved evidence (new weights or policy) |
+
+- **Input safety:** artifact ids must be 32-character hex, never paths. Reports are passed through a credential-redaction filter before they are returned.
+
+### Module 13: Dashboard (`frontend/`, React + Vite)
+- **Home:** a new-evaluation form, either from saved artifacts (dropdowns filtered to the selected spec's hash) or from a requirement. Toggles control LLM use in M6, M8 and M10. Also lists jobs and past evaluations.
+- **Job view:** a live progress bar, the stage list and a log.
+- **Evaluation tabs:**
+
+  | Tab | Contents |
+  |---|---|
+  | Overview | Tiles, recommendation, comparison table with gate reasons, Pareto scatter, runtime bars, noise-floor notice |
+  | Ranking | Presets, weight sliders, policy controls; live re-rank |
+  | Security | Threat model, per-candidate decisions, scanners, findings, regression |
+  | Evidence | Failure explorer with filters and expected-versus-actual detail |
+  | Code | Source viewer, side by side for rewrites |
+  | Details | Research metrics, environment, warnings, limitations, artifacts |
+
+- **Deep links:** `#/evaluation/<id>/<tab>`. Light and dark themes follow the OS setting. Status chips always pair the color with an icon and a label.
 
 ---
 
 ## 3. Pending modules
 
-The guides for these have not arrived yet. Their scope is inferred from references in the existing code.
-
 | # | Module | Notes |
 |---|--------|-------|
-| 10 | Security analysis | M8 already leaves `checks["security_verified"] = None` for this module to fill in. |
-| 11 | Final ranking / selection | M7 and `demo_evaluation.py` say ranking is done here. It should combine M6 reliability, M7 quality, M8 accepted rewrites, M9 performance and M10 security. |
-| 12+ | Unknown | To be defined by later guides. |
+| 13 | Dashboard hardening | Automated UI tests, a richer code diff view, charts per workload family (the current charts use the representative workload only) |
+| 14 | Experiments & documentation | Benchmark suite of requirements, random versus adaptive testing at equal budgets, ablations, deployment docs. The research metrics are already in every `final_report.json`. |
 
 ---
 
 ## 4. Important implementation decisions
 
-1. **Never add fields to `SoftwareSpecification`.** The spec hash is sha256 of its JSON, so any schema change breaks every saved artifact chain.
-2. **Sandbox only.** Do not expose the sandbox as a public arbitrary-code execution service. Run it only in disposable environments that hold no sensitive data.
-3. **Image is not pulled.** `--pull never` means the image must be built locally. Rebuild it after any change to `sandbox/worker.py`.
-4. **Evidence comes before verdicts.** Metrics are `None` when there is no verified evidence, rather than a misleading 0 or 100%. A disagreement with the reference on an unverified input is never called confirmed.
-5. **The reference is not ground truth.** M6 marks a property violation inconclusive if the reference also fails it. M8 flags `possible_repair` when a rewrite departs from the original but matches the reference.
-6. **Holdout tests stay unseen.** The LLM rewrite prompt in M8 includes counterexamples only, never test inputs.
-7. **Rewrites must preserve behaviour, including bugs.** M8 checks equivalence with the original candidate, not correctness.
-8. **Property baseline.** If M5 has no property history for a candidate, M8 first runs the properties on the original and re-checks only those it passed.
-9. **Profiling is honest about noise.**
-   - M9 uses `PROFILING_CONFIG` (CPU 1.0, 256 MB, 20 s) because the default 0.5 CPU gave unstable p95.
-   - Runtimes below 0.01 ms produce no speedup and no fastest ranking.
-   - The estimator needs at least 5 sizes spanning at least 10x.
-   - Fits that are close, or where the fit disagrees with the log-log slope, are marked `ambiguous` instead of being picked silently.
-10. **Failures stay visible.** In M9 a timeout counts as a regression. After a timeout or resource limit, the larger sizes in that family are skipped and labelled `skipped_after_<status>`.
-11. **Memory is measured inside the sandbox** (tracemalloc peak), not with host-side psutil, which would only measure the docker CLI process.
-12. **Pydantic list copying.** Pydantic copies lists at construction, so engines that fill results step by step assign the live lists at the end of the run (see the M6 `AdaptiveRunResult` fix).
+1. **Never add fields to `SoftwareSpecification`**: it would change the spec hash and break every saved artifact chain.
+2. **Sandbox only, local only.** The API binds to 127.0.0.1. Do not expose it as a public arbitrary-code execution service. Run it only in disposable environments that hold no sensitive data.
+3. **Rebuild the image after worker changes** (`docker build -t codeproof-sandbox:1.0 ./sandbox`). `check_available` falls back to `docker images -q`, because Docker Desktop sometimes fails `image inspect <tag>` for an image that exists.
+4. **Evidence levels.** Disagreement with the reference alone is *suspected*. *Confirmed* needs a user example, a reviewed property the reference passes, or (in M10) an explicit requirement with a validated expectation.
+5. **Rewrites preserve behaviour, including bugs.** Their correctness evidence is inherited from the parent, never washed away.
+6. **Holdout tests stay unseen** by the rewriting LLM.
+7. **Gates before scores.** No weighted score can compensate for a confirmed correctness or security failure. Without eligible candidates there is no winner.
+8. **Noise awareness.** Runtimes below 0.01 ms produce no speedup and no fastest ranking. They are Pareto ties, and the dashboard says so.
+9. **One representative workload** for runtime and memory ranking. Every ranked implementation must complete the full workload suite.
+10. **The MVP threshold of 10 verified tests** is a policy choice, adjustable in the CLI, API and dashboard.
+11. **Scanner hygiene.** Bandit runs with `--ignore-nosec`. Semgrep never downloads rules. pip-audit never installs anything. Scanners run without secrets in their environment.
+12. **Re-ranking is pure:** new weights or policy re-use the saved metrics, with no new executions or LLM calls.
 
 ---
 
@@ -130,81 +191,66 @@ The guides for these have not arrived yet. Their scope is inferred from referenc
 ```
 codeproof/
 ├── backend/
-│   ├── config.py              # .env loading, provider/model resolution, fallbacks
-│   ├── llm/client.py          # LiteLLM wrapper (generate_json, retries, fallbacks)
-│   ├── pipeline_io.py         # load_* helpers for saved artifacts, candidate args
-│   ├── schemas/               # Pydantic models, one file per module's artifacts
-│   │   specification, implementation, oracle, test_suite, execution,
-│   │   adversarial, quality, simplification, performance
-│   ├── requirements/          # M1  extractor, prompts, validator
-│   ├── generation/            # M2  generator, prompts, code_utils
-│   ├── oracle/                # M3  reference_generator, property_generator, reviewer, validator, builder
-│   ├── testing/               # M4  planner, strategies (Hypothesis), boundary, validator, builder
-│   ├── execution/             # M5  sandbox (DockerSandbox), runner, property_runner, orchestrator
-│   ├── adversarial/           # M6  comparator, differential, mutator, targeted_generator,
-│   │                          #     minimizer, corroborator, metrics, engine
-│   ├── quality/               # M7  ast_analyzer, complexity, lint_analyzer, redundancy, analyzer, comparison
-│   ├── simplification/        # M8  opportunity_detector, ast_transformer, validator, generator,
-│   │                          #     regression_suite, verifier, comparator, engine
-│   └── performance/           # M9  input_scaler, profiler, complexity_estimator, comparator, engine
-├── sandbox/
-│   ├── Dockerfile             # image codeproof-sandbox:1.0
-│   └── worker.py              # in-container runner: execute / property / profile modes
-├── tests/                     # pytest; fakes.py runs the real worker in-process (FakeSandbox, FakeLLMClient)
-├── artifacts/                 # saved JSON (git-ignored, .gitkeep only)
-│   specifications, implementations, oracles, test_suites, executions,
-│   adversarial_reports, quality_reports, simplification_reports, performance_reports
-├── demo*.py                   # one CLI per module (see table above)
-├── requirements.txt
-└── pyproject.toml             # pytest config, "docker" marker
+│   ├── config.py, llm/client.py, pipeline_io.py
+│   ├── pipeline.py            # M1–M11 orchestration, PipelineOptions/Context, final report assembly
+│   ├── schemas/               # specification, implementation, oracle, test_suite, execution, adversarial,
+│   │                          # quality, simplification, performance, security, ranking, evidence
+│   ├── requirements/ generation/ oracle/ testing/ execution/ adversarial/ quality/
+│   ├── simplification/ performance/
+│   ├── security/              # threat_model, prompts, test_generator, bandit_scanner, semgrep_scanner,
+│   │                          # dependency_scanner, ast_scanner, scanner_utils, dynamic_tester,
+│   │                          # regression_checker, engine
+│   ├── ranking/               # aggregator, gates, pareto, normalizer, scorer, recommendation, engine
+│   ├── evidence/              # collector (evidence + research metrics), reproducibility, report_generator
+│   └── api/                   # app (FastAPI routes + SPA hosting), jobs (background job manager)
+├── frontend/                  # React + Vite dashboard (src/App.jsx, components/, styles.css); dist/ is served by FastAPI
+├── sandbox/                   # Dockerfile + worker.py (execute / property / profile)
+├── tests/                     # pytest; fakes.py = FakeSandbox (real worker in-process) + FakeLLMClient
+├── artifacts/                 # git-ignored outputs, including evaluations/<id>/, final_reports/, jobs/
+├── demo*.py                   # per-module CLIs; demo_full.py = whole pipeline
+└── run_server.py              # API + dashboard on http://127.0.0.1:8000
 ```
 
-**Python dependencies** (`requirements.txt`): `pydantic>=2`, `litellm>=1`, `python-dotenv>=1`, `pytest>=8`, `hypothesis>=6,<7`, `radon>=6,<7`, `numpy>=1.26`, `ruff>=0.4`.
-
-**External requirements:** Docker (tested on Docker Desktop 28 on Windows) and API keys in `.env` for at least one provider (Groq / Gemini / OpenRouter / …). Optional model overrides are `SPEC_MODEL`, `REFERENCE_MODEL`, `PROPERTY_MODEL`, `REVIEWER_MODEL`, `GROQ_MODEL`, `GEMINI_MODEL` and `OPENROUTER_MODEL`.
-
-**Module dependency chain:** M2→M1; M3→M1; M4→M1, M3; M5→M2–M4; M6→M5; M7→M2 (optional M6 for eligible peers); M8→M5, M7 (optional M6); M9→M2–M4 (optional M6, M8).
+**Python** (`requirements.txt`): pydantic, litellm, python-dotenv, pytest, hypothesis, radon, numpy, ruff, bandit, pip-audit, fastapi, uvicorn[standard], httpx. Semgrep is optional and not installed (it doesn't run natively on Windows).
+**Node** (frontend only): react 18, vite 5, @vitejs/plugin-react. You need Node ≥ 18 to rebuild the dashboard.
+**External:** Docker Desktop, and API keys in `.env` for at least one provider. These are needed only for LLM stages; saved artifacts with no-LLM toggles need none.
 
 ---
 
 ## 6. Known bugs and limitations
 
-**Environment**
-- The SIGALRM timeout test is skipped on Windows. Timeouts inside the container still work, because the container runs Linux.
-- Docker sometimes reports the image as unavailable while it is starting up, and the Docker tests are then *skipped* rather than failed. Re-run once Docker is ready, and check skip reasons with `pytest -rs`.
-- `PytestCollectionWarning` for the `TestSuite` schema class is harmless; pytest only mistakes it for a test class because of its name.
-- Calls to the real LLM in M8 (rewrite), M6 (targeted generator) and M1–M4 use API quota. The M8 LLM path has only been tested with a fake client.
-
-**Module 6**
-- Mutation fuzzing and minimization are greedy and heuristic. Without verified expected outputs, most disagreements can only be `suspected` or `inconclusive`.
-
-**Module 8**
-- AST transforms are deliberately few: boolean if/else returns, and inlining a variable that is assigned and immediately returned. Identical branches are never merged.
-- `ast.unparse` drops comments and reformats code (for example, it adds redundant parentheses).
-- An accepted rewrite is only *provisionally* accepted. Equivalence is shown on a finite test set, not proven, and the performance and security gates are still `None`.
-- At most one LLM rewrite is attempted per candidate, with no repair loop.
-
-**Module 9**
-- Only one dimension is scaled. Functions that take only bounded integers (for example `calculate_invoice`, where `discount` is 0–100) get too few sizes for a growth estimate. Nested structures, dicts and multi-dimensional growth are not supported.
-- Timings depend on the environment (Docker Desktop VM) and are noisy. At ±15% noise, about 30–40% of fits are marked ambiguous. At ±30% noise, a few silently wrong fits were seen in simulation.
-- Memory is the peak of Python allocations traced by tracemalloc, not total process memory, and C-extension allocations are not counted.
-- Repeated calls assume the function is deterministic and stateless.
-
-**General**
-- Comparison is by output only. Side effects other than input mutation (files, globals, printing) are not compared.
-- `MAX_SOURCE_BYTES = 200000` limits the source size M7 will analyse.
+- **Security:**
+  - "Passed scoped checks" is not a guarantee of security.
+  - Threat models can be incomplete.
+  - Dynamic checks see only return values and exceptions, not side effects or logs.
+  - An unexpected exception on a security test is inconclusive (MVP policy).
+- **Without an LLM, Module 10 is mostly static:**
+  - The deterministic threat model has no generated tests.
+  - Explicit security requirements are listed for manual review. They don't block unless `manual_review_blocks` is set.
+- **Verified-test counts can be small.** Example: the invoice candidates have 4 verified tests each, so they are held at the default minimum of 10. This is honest but strict; lower the threshold deliberately.
+- **Performance:**
+  - Only one dimension is scaled.
+  - Bounded-integer inputs give too few sizes for a growth fit.
+  - Microsecond-scale functions are all ties.
+  - Profiling failures are reported as warnings and do not stop the pipeline.
+- **Rankings are relative** to the evaluated candidates, and min-max scores are not comparable across evaluations.
+- **Jobs:**
+  - Cancellation takes effect only between stages.
+  - Jobs that were running when the server restarted are marked failed.
+  - Engine `print` progress goes to the server console, not the job log; the job log shows stage-level messages.
+- **The dashboard has no automated tests.** It was checked by headless-browser screenshots only.
+- **Testing gaps:**
+  - The LLM paths (M6 targeted inputs, M8 rewrites, M10 threat model and tests) are tested with fake clients only.
+  - Real-provider runs still need a manual check.
+- `TestSuite` triggers harmless `PytestCollectionWarning`s because of its name.
 
 ---
 
 ## 7. Next implementation steps
 
-1. **Commit Modules 6–9** once reviewed. This includes the changes to the worker, the execution schema and the runner.
-2. **Module 10, Security analysis:** scan candidates and rewrites (for example with static rules and dangerous-API detection, and possibly Bandit). Fill M8's `security_verified` check and make insecure implementations ineligible.
-3. **Wire M9 back into M8:** mark a rewrite `performance_verified` when it shows no runtime or memory regression against its parent on the shared workloads.
-4. **Module 11, Final ranking:** combine M6 reliability (hard gate), M10 security (hard gate), M7 quality, M8 accepted rewrites and M9 performance into a ranked, explained recommendation.
-5. **An end-to-end pipeline command** that chains M1→M11 from one requirement, reusing saved artifacts where the spec hash matches.
-6. **Possible improvements:**
-   - an M8 repair loop that feeds regression failures back to the LLM
-   - more AST transforms
-   - multi-dimension and dict scaling in M9
-   - more profiling repetitions when a fit is ambiguous
+1. **Commit Modules 6–13** once reviewed.
+2. **Run one real-LLM evaluation** from a requirement with security relevance (for example the authorization example from the guide). This checks the threat-model and security-test prompts against real providers.
+3. **Wire M9 into M8's `performance_verified` check:** no regression against the parent on shared workloads.
+4. **Stream engine progress** into job logs; persist cancellation inside long stages.
+5. **Module 14:** a benchmark suite of requirements; random versus adaptive testing at equal budgets; ablations (no simplification, no security gate); aggregate the research metrics across evaluations.
+6. **Dashboard:** UI tests, per-family performance charts, an editor for human dismissals of findings (an API endpoint that records them).
