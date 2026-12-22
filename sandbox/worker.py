@@ -7,17 +7,24 @@ single JSON result line to stdout. Never import or run this on the host backend.
 
 import contextlib
 import copy
+import gc
+import hashlib
 import io
 import json
 import signal
+import statistics
 import sys
 import time
+import tracemalloc
 
 
 MAX_REQUEST_BYTES = 1_000_000
 MAX_OUTPUT_BYTES = 256_000
 MAX_CAPTURED_STDOUT = 4096
 MAX_ERROR_CHARS = 1000
+MAX_POST_INPUT_BYTES = 64_000
+MAX_PROFILE_OUTPUT_BYTES = 16_000
+MAX_REPETITIONS = 50
 
 # Keep a handle on the real stdout before any generated code runs.
 _RESULT_STREAM = sys.stdout
@@ -101,6 +108,7 @@ def execute(request):
         "error_message": None,
         "stdout": "",
         "input_mutated": None,
+        "post_execution_inputs": None,
     }
 
     timeout = request.get("timeout_seconds")
@@ -147,6 +155,14 @@ def execute(request):
 
         result["runtime_ms"] = (end - start) / 1_000_000
         result["input_mutated"] = inputs != original_inputs
+        if result["input_mutated"]:
+            # Record the final input state so two mutating implementations can be compared.
+            try:
+                encoded_inputs = json.dumps(inputs, allow_nan=False)
+                if len(encoded_inputs.encode("utf-8")) <= MAX_POST_INPUT_BYTES:
+                    result["post_execution_inputs"] = inputs
+            except (TypeError, ValueError, RecursionError):
+                pass
 
         try:
             encoded = json.dumps(output, allow_nan=False)
@@ -183,6 +199,104 @@ def execute(request):
     return result
 
 
+def _percentile(values, fraction):
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * fraction
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    return ordered[lower] + (position - lower) * (ordered[upper] - ordered[lower])
+
+
+def profile(request):
+    """Time repeated calls INSIDE the container (no Docker start-up in the numbers).
+
+    Inputs are deep-copied outside the timed region before every call. Runtime and
+    memory are measured in separate runs because tracemalloc slows allocation.
+    """
+    captured = LimitedOutput()
+    result = {
+        "status": "success",
+        "output": None,
+        "output_digest": None,
+        "runtime_ms": None,
+        "runtime_samples_ms": [],
+        "peak_memory_kb": None,
+        "error_type": None,
+        "error_message": None,
+        "stdout": "",
+        "input_mutated": None,
+    }
+    timeout = request.get("timeout_seconds")
+    repetitions = max(1, min(int(request.get("repetitions") or 7), MAX_REPETITIONS))
+    warmup = max(0, min(int(request.get("warmup") or 0), MAX_REPETITIONS))
+    started = False
+
+    try:
+        if not isinstance(request.get("inputs"), dict):
+            raise TypeError("inputs must be a JSON object")
+        inputs = request["inputs"]
+
+        with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+            with time_limit(timeout):
+                function = _load_callable(
+                    request["source_code"], "<candidate>", request["entry_point"], "Entry point"
+                )
+                started = True
+
+                # First call doubles as the functional check for this workload.
+                arguments = copy.deepcopy(inputs)
+                output = function(**arguments)
+                result["input_mutated"] = arguments != inputs
+                for _ in range(max(0, warmup - 1)):
+                    function(**copy.deepcopy(inputs))
+
+                samples = []
+                for _ in range(repetitions):
+                    arguments = copy.deepcopy(inputs)
+                    gc.collect()
+                    gc.disable()
+                    try:
+                        begin = time.perf_counter_ns()
+                        function(**arguments)
+                        finish = time.perf_counter_ns()
+                    finally:
+                        gc.enable()
+                    samples.append((finish - begin) / 1_000_000)
+                    result["runtime_samples_ms"] = samples
+
+                arguments = copy.deepcopy(inputs)
+                gc.collect()
+                tracemalloc.start()
+                try:
+                    function(**arguments)
+                    result["peak_memory_kb"] = tracemalloc.get_traced_memory()[1] / 1024
+                finally:
+                    tracemalloc.stop()
+
+        result["runtime_ms"] = statistics.median(samples)
+        result["p95_runtime_ms"] = _percentile(samples, 0.95)
+
+        try:
+            encoded = json.dumps(output, allow_nan=False, sort_keys=True)
+            result["output_digest"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if len(encoded.encode("utf-8")) <= MAX_PROFILE_OUTPUT_BYTES:
+                result["output"] = output
+        except (TypeError, ValueError, RecursionError) as error:
+            _set_error(result, "serialization_error", type(error).__name__, error)
+
+    except ExecutionTimeout:
+        _set_error(result, "timeout", "ExecutionTimeout", f"Profiling exceeded {timeout} seconds")
+    except SyntaxError as error:
+        _set_error(result, "runtime_error" if started else "syntax_error", type(error).__name__, error)
+    except MemoryError:
+        _set_error(result, "resource_limit", "MemoryError", "Memory allocation failed")
+    except BaseException as error:  # noqa: BLE001
+        _set_error(result, "runtime_error", type(error).__name__, error)
+
+    result["stdout"] = captured.getvalue()
+    return result
+
+
 def _emit(payload):
     _RESULT_STREAM.write(json.dumps(payload, allow_nan=False) + "\n")
     _RESULT_STREAM.flush()
@@ -194,7 +308,7 @@ def main():
         if len(raw) > MAX_REQUEST_BYTES:
             raise ValueError("Request exceeds size limit")
         request = json.loads(raw)
-        _emit(execute(request))
+        _emit(profile(request) if request.get("mode") == "profile" else execute(request))
     except BaseException as error:  # noqa: BLE001
         _emit(
             {

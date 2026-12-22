@@ -18,6 +18,10 @@ artifacts/implementations/*.json
 artifacts/oracles/*.json
 artifacts/test_suites/*.json
 artifacts/executions/*.json
+artifacts/adversarial_reports/*.json
+artifacts/quality_reports/*.json
+artifacts/simplification_reports/*.json
+artifacts/performance_reports/*.json
 
 # OS / Editor
 .DS_Store

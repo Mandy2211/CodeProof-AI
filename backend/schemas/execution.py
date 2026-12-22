@@ -43,9 +43,14 @@ class ExecutionRequest(BaseModel):
 
     inputs: dict[str, Any]
 
-    mode: Literal["function", "property"] = "function"
+    mode: Literal["function", "property", "profile"] = "function"
 
     property_code: str | None = None
+
+    # Profile mode only (Module 9).
+    repetitions: int | None = Field(default=None, ge=1, le=50)
+
+    warmup: int | None = Field(default=None, ge=0, le=50)
 
 
 class ExecutionResult(BaseModel):
@@ -71,6 +76,18 @@ class ExecutionResult(BaseModel):
     stdout: str = ""
 
     input_mutated: bool | None = None
+
+    # Final input state, recorded only when the inputs were mutated (and small enough).
+    post_execution_inputs: dict[str, Any] | None = None
+
+    # Profile mode only (Module 9): runtime_ms is then the median sample.
+    runtime_samples_ms: list[float] | None = None
+
+    p95_runtime_ms: float | None = None
+
+    peak_memory_kb: float | None = None
+
+    output_digest: str | None = None
 
 
 class PropertyResult(BaseModel):

@@ -25,3 +25,22 @@ class FunctionRunner:
             mode="function",
         )
         return self.sandbox.execute(request)
+
+    def profile(
+        self,
+        source_code: str,
+        entry_point: str,
+        inputs: dict[str, Any],
+        repetitions: int = 7,
+        warmup: int = 2,
+    ) -> ExecutionResult:
+        """Time repeated calls inside the sandbox (runtime samples + peak Python memory)."""
+        request = ExecutionRequest(
+            source_code=source_code,
+            entry_point=entry_point,
+            inputs=inputs,
+            mode="profile",
+            repetitions=repetitions,
+            warmup=warmup,
+        )
+        return self.sandbox.execute(request)
