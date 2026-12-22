@@ -185,6 +185,16 @@ class TestLLMClient:
         with patch("backend.llm.client.completion", return_value=self._mock_response(raw)):
             assert client.generate_json("sys", "user") == {"title": "Clean"}
 
+    def test_generate_json_rejects_truncated_top_level_object(self):
+        client = LLMClient(model="groq/openai/gpt-oss-120b", max_retries=0)
+        truncated = '{"input_domains": {"x": {"data_type": "integer"}}, "targeted_tests": ['
+        with patch(
+            "backend.llm.client.completion",
+            return_value=self._mock_response(truncated),
+        ):
+            with pytest.raises(ValueError, match="malformed or truncated"):
+                client.generate_json("sys", "user")
+
     def test_generate_retries_transient_rate_limit_and_falls_back(self):
         client = LLMClient(
             model="groq/openai/gpt-oss-120b",

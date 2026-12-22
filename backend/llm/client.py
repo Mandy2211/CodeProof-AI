@@ -52,6 +52,12 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
         except json.JSONDecodeError:
             pass
 
+    # Avoid silently returning a nested sub-object when a top-level JSON object was truncated.
+    if cleaned.startswith("{"):
+        raise ValueError(
+            f"Top-level JSON object is malformed or truncated: {raw[:200]!r}"
+        )
+
     decoder = json.JSONDecoder()
     for idx, ch in enumerate(cleaned):
         if ch == "{":
@@ -90,6 +96,7 @@ class LLMClient:
         timeout: float = 45.0,
         retry_delay: float = 1.0,
         max_api_retries: int = 2,
+        max_tokens: int | None = None,
     ):
         if not model or not model.strip():
             raise ValueError("LLM model identifier must not be empty")
@@ -99,6 +106,7 @@ class LLMClient:
         self.timeout = timeout
         self.retry_delay = retry_delay
         self.max_api_retries = max_api_retries
+        self.max_tokens = max_tokens
 
         seen = {self.model}
         normalized_fallbacks: list[str] = []
@@ -118,16 +126,19 @@ class LLMClient:
         last_error: Exception | None = None
         for attempt in range(self.max_api_retries + 1):
             try:
-                response = completion(
-                    model=model,
-                    temperature=self.temperature,
-                    timeout=self.timeout,
-                    num_retries=0,
-                    messages=[
+                kwargs: dict[str, Any] = {
+                    "model": model,
+                    "temperature": self.temperature,
+                    "timeout": self.timeout,
+                    "num_retries": 0,
+                    "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                )
+                }
+                if self.max_tokens is not None:
+                    kwargs["max_tokens"] = self.max_tokens
+                response = completion(**kwargs)
                 content = response.choices[0].message.content
                 if not content or not content.strip():
                     raise ValueError("Empty LLM response")

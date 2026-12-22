@@ -135,8 +135,58 @@ def get_fallback_models(primary_model: str | None = None) -> list[str]:
     return fallbacks
 
 
-SPEC_MODEL: str | None = (
-    normalize_model_name(os.getenv("SPEC_MODEL", ""))
-    if not _is_placeholder(os.getenv("SPEC_MODEL"))
-    else None
-)
+def _resolve_optional_model(env_var: str) -> str | None:
+    value = os.getenv(env_var, "").strip()
+    if _is_placeholder(value):
+        return None
+    return normalize_model_name(value)
+
+
+def get_reference_model() -> str:
+    """Return REFERENCE_MODEL if configured, otherwise fall back to SPEC_MODEL."""
+    return _resolve_optional_model("REFERENCE_MODEL") or get_spec_model()
+
+
+def get_property_model() -> str:
+    """Return PROPERTY_MODEL if configured, otherwise fall back to SPEC_MODEL."""
+    return _resolve_optional_model("PROPERTY_MODEL") or get_spec_model()
+
+
+def get_reviewer_model() -> str:
+    """Return REVIEWER_MODEL, preferring an independent model family when available."""
+    explicit = _resolve_optional_model("REVIEWER_MODEL")
+    if explicit:
+        return explicit
+
+    reference_model = get_reference_model()
+    provider_models = get_provider_models()
+    for preferred in ("gemini", "groq", "openrouter"):
+        candidate = provider_models.get(preferred)
+        if candidate and candidate != reference_model:
+            return candidate
+
+    return get_spec_model()
+
+
+def get_test_model() -> str:
+    """Return TEST_MODEL if configured, otherwise fall back to SPEC_MODEL."""
+    return _resolve_optional_model("TEST_MODEL") or get_spec_model()
+
+
+def get_test_seed() -> int:
+    """Return TEST_SEED from environment (default: 42)."""
+    return int(os.getenv("TEST_SEED", "42"))
+
+
+def get_random_test_count() -> int:
+    """Return RANDOM_TEST_COUNT from environment (default: 100)."""
+    return int(os.getenv("RANDOM_TEST_COUNT", "100"))
+
+
+SPEC_MODEL: str | None = _resolve_optional_model("SPEC_MODEL")
+REFERENCE_MODEL: str | None = _resolve_optional_model("REFERENCE_MODEL") or SPEC_MODEL
+PROPERTY_MODEL: str | None = _resolve_optional_model("PROPERTY_MODEL") or SPEC_MODEL
+REVIEWER_MODEL: str | None = _resolve_optional_model("REVIEWER_MODEL") or SPEC_MODEL
+TEST_MODEL: str | None = _resolve_optional_model("TEST_MODEL") or SPEC_MODEL
+TEST_SEED: int = get_test_seed()
+RANDOM_TEST_COUNT: int = get_random_test_count()

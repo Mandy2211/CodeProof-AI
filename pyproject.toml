@@ -1,3 +1,6 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = [
+    "docker: integration tests that need Docker and the codeproof-sandbox image",
+]

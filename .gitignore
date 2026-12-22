@@ -15,6 +15,9 @@ venv/
 # Generated artifacts
 artifacts/specifications/*.json
 artifacts/implementations/*.json
+artifacts/oracles/*.json
+artifacts/test_suites/*.json
+artifacts/executions/*.json
 
 # OS / Editor
 .DS_Store
