@@ -1,6 +1,6 @@
 # CodeProof AI — Project Status
 
-_Last updated: 2026-12-22_
+_Last updated: 2026-12-26_
 
 CodeProof AI checks code written by LLMs. It turns a plain-language requirement into a structured specification and asks several LLMs to implement it independently. It then builds a reference oracle and a test suite, runs every candidate in an isolated Docker sandbox, and tests the candidates adversarially. It also analyses their structure, simplifies them under verification, profiles runtime and memory, and verifies security. Finally it recommends an implementation, but only when the evidence supports one.
 
@@ -65,7 +65,7 @@ Requirement text ──► [M1] SoftwareSpecification ── spec hash = sha256(
 | 12 | FastAPI integration (first version) | `backend/api`, `run_server.py` | `python run_server.py` | `test_api.py` (6) |
 | 13 | React dashboard (first version) | `frontend/` | `npm run build` | screenshot-checked, no automated UI tests yet |
 
-**Git state:** Modules 1–13 are committed on `master` (Modules 1–5 in `38c77e0`, 6–9 in `c2025f8`, 10–13 in `295f6ed`).
+**Git state:** Modules 1–13 are committed on `master` and pushed to `origin/master` at `a3b6be3` (Modules 1–5 in `38c77e0`, 6–9 in `c2025f8`, 10–13 in `295f6ed`). Permanent development rules live in a local, git-ignored `CLAUDE.md`.
 
 ### Module 10: Security verification
 - **Threat model:** generated once per specification (LLM, or a deterministic fallback with `--no-llm` or when the LLM fails).
@@ -248,9 +248,8 @@ codeproof/
 
 ## 7. Next implementation steps
 
-1. **Push `master`** once reviewed (Modules 1–13 are committed locally).
-2. **Run one real-LLM evaluation** from a requirement with security relevance (for example the authorization example from the guide). This checks the threat-model and security-test prompts against real providers.
-3. **Wire M9 into M8's `performance_verified` check:** no regression against the parent on shared workloads.
-4. **Stream engine progress** into job logs; persist cancellation inside long stages.
-5. **Module 14:** a benchmark suite of requirements; random versus adaptive testing at equal budgets; ablations (no simplification, no security gate); aggregate the research metrics across evaluations.
-6. **Dashboard:** UI tests, per-family performance charts, an editor for human dismissals of findings (an API endpoint that records them).
+1. **Run one real-LLM evaluation** from a requirement with security relevance (for example the authorization example from the guide). This checks the threat-model and security-test prompts against real providers.
+2. **Wire M9 into M8's `performance_verified` check:** no regression against the parent on shared workloads.
+3. **Stream engine progress** into job logs; persist cancellation inside long stages.
+4. **Module 14:** a benchmark suite of requirements; random versus adaptive testing at equal budgets; ablations (no simplification, no security gate); aggregate the research metrics across evaluations.
+5. **Dashboard:** UI tests, per-family performance charts, an editor for human dismissals of findings (an API endpoint that records them).

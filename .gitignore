@@ -31,3 +31,6 @@ artifacts/jobs/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Local assistant instructions (not tracked)
+CLAUDE.md
