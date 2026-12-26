@@ -33,4 +33,4 @@ artifacts/jobs/
 Thumbs.db
 
 # Local assistant instructions (not tracked)
-CLAUDE.md
+agent.md

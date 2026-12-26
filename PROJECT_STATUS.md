@@ -65,7 +65,7 @@ Requirement text ──► [M1] SoftwareSpecification ── spec hash = sha256(
 | 12 | FastAPI integration (first version) | `backend/api`, `run_server.py` | `python run_server.py` | `test_api.py` (6) |
 | 13 | React dashboard (first version) | `frontend/` | `npm run build` | screenshot-checked, no automated UI tests yet |
 
-**Git state:** Modules 1–13 are committed on `master` and pushed to `origin/master` at `a3b6be3` (Modules 1–5 in `38c77e0`, 6–9 in `c2025f8`, 10–13 in `295f6ed`). Permanent development rules live in a local, git-ignored `CLAUDE.md`.
+**Git state:** Modules 1–13 are committed on `master` and pushed to `origin/master` at `a3b6be3` (Modules 1–5 in `38c77e0`, 6–9 in `c2025f8`, 10–13 in `295f6ed`). Permanent development rules live in a local, git-ignored `agent.md`.
 
 ### Module 10: Security verification
 - **Threat model:** generated once per specification (LLM, or a deterministic fallback with `--no-llm` or when the LLM fails).
